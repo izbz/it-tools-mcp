@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { getCatalog, setNativeToolPaths } from '../src/catalog.js';
+import { catalogInfo, getCatalog, setNativeToolPaths } from '../src/catalog.js';
 import { config } from '../src/config.js';
 import { base32Decode, hotp } from '../src/tools/crypto.js';
 import { nativeTools, runTool, toolsByName } from '../src/tools/index.js';
@@ -189,15 +189,23 @@ const reachable =
   Boolean(config.itToolsUrl) &&
   (await fetch(`${config.itToolsUrl}/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok, () => false));
 describe.skipIf(!reachable)(`catalog from ${config.itToolsUrl || 'ITTOOLS_URL'}`, () => {
-  it('parses the live catalog and every native tool links to a real page', async () => {
+  it('parses the live catalog', async () => {
     setNativeToolPaths(new Map(nativeTools.map((t) => [t.itToolsPath!, t.name])));
     const catalog = await getCatalog(true);
-    expect(catalog.length).toBeGreaterThan(300);
-    const paths = new Set(catalog.map((e) => e.path));
-    const missing = nativeTools.filter((t) => t.itToolsPath && !paths.has(t.itToolsPath)).map((t) => `${t.name} -> ${t.itToolsPath}`);
-    expect(missing).toEqual([]);
+    const { format } = catalogInfo();
+    // sharevb builds ship hundreds of tools; the original about ninety.
+    expect(catalog.length).toBeGreaterThan(format === 'split' ? 300 : 50);
+    expect(catalog.filter((e) => e.category === 'Other')).toEqual([]);
     const tg = catalog.find((e) => e.key === 'token-generator')!;
     expect(tg.title).toBe('Token generator');
     expect(tg.nativeTool).toBe('generate_token');
+  });
+
+  it('every native tool links to a page that exists (sharevb fork)', async () => {
+    const catalog = await getCatalog();
+    if (catalogInfo().format !== 'split') return;
+    const paths = new Set(catalog.map((e) => e.path));
+    const missing = nativeTools.filter((t) => t.itToolsPath && !paths.has(t.itToolsPath)).map((t) => `${t.name} -> ${t.itToolsPath}`);
+    expect(missing).toEqual([]);
   });
 });

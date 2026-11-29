@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { catalogHasPath } from '../catalog.js';
 import { toolUrl } from '../config.js';
 import { cryptoTools } from './crypto.js';
 import { dataTools } from './data.js';
@@ -32,7 +33,10 @@ export async function runTool(tool: NativeTool, input: unknown): Promise<RunResu
   }
   try {
     const result = await tool.run(parsed.data);
-    return { ok: true, result, itToolsUrl: tool.itToolsPath ? toolUrl(tool.itToolsPath) : undefined };
+    // Link to the matching IT-Tools page unless the loaded catalog shows this build doesn't have it.
+    const path = tool.itToolsPath;
+    const linkable = path !== undefined && catalogHasPath(path) !== false;
+    return { ok: true, result, itToolsUrl: linkable ? toolUrl(path) : undefined };
   } catch (e) {
     if (e instanceof ToolInputError) return { ok: false, error: e.message };
     throw e;

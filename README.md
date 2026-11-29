@@ -2,12 +2,12 @@
 
 [![CI](https://github.com/izbz/it-tools-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/izbz/it-tools-mcp/actions/workflows/ci.yml)
 
-A REST API and [MCP](https://modelcontextprotocol.io) server for a self-hosted [IT-Tools](https://github.com/sharevb/it-tools) instance. AI assistants such as Claude, and your own scripts, can use your IT-Tools: hash text, decode JWTs, calculate subnets, explain cron expressions, and find any tool on your instance.
+A REST API and [MCP](https://modelcontextprotocol.io) server for a self-hosted [IT-Tools](https://github.com/CorentinTh/it-tools) instance, either the original or the extended [sharevb fork](https://github.com/sharevb/it-tools). AI assistants such as Claude, and your own scripts, can use your IT-Tools: hash text, decode JWTs, calculate subnets, explain cron expressions, and find any tool on your instance.
 
 IT-Tools is a static web app. Every tool runs in the browser and there is no backend to call. This project adds the missing API:
 
 - **35 tools that run on the server** and return results directly (listed in [Tools](#tools)).
-- **A live catalog** of every tool on your instance (about 480 on current builds of the sharevb fork). It's read from the instance's own JavaScript bundles, so it is searchable by keyword and returns a link to open each tool. It refreshes on its own, so it stays in step when you upgrade IT-Tools.
+- **A live catalog** of every tool on your instance (about 480 on the sharevb fork, about 90 on the original). It's read from the instance's own JavaScript bundles, so it is searchable by keyword and returns a link to open each tool. It refreshes on its own, so it stays in step when you upgrade IT-Tools.
 - **One set of tool definitions** behind a REST API, an OpenAPI 3.1 spec, and an MCP server (Streamable HTTP and stdio).
 - **Optional bearer-token auth**, a small Docker image with a health check, and a deploy script for Proxmox LXCs.
 
@@ -32,9 +32,9 @@ IT-Tools is a static web app. Every tool runs in the browser and there is no bac
 | IT-Tools build | Server-side tools | Catalog search and links |
 |---|---|---|
 | [sharevb/it-tools](https://github.com/sharevb/it-tools), the extended fork | ✅ | ✅ Tested with 483 tools |
-| [CorentinTh/it-tools](https://github.com/CorentinTh/it-tools), the original | ✅ | ❌ Not supported yet: it bundles tools differently. Some result links may point to tools that build doesn't have. |
+| [CorentinTh/it-tools](https://github.com/CorentinTh/it-tools), the original | ✅ | ✅ Tested with 86 tools (it-tools.tech) |
 
-The 35 server-side tools never need IT-Tools. The instance is only read for the catalog and for the links in results.
+The 35 server-side tools never need IT-Tools. The instance is only read for the catalog and for the links in results. Results link only to pages your build has: on the original, for example, `mac_address_format` comes back without a link. Instances served under a subpath (e.g. `https://example.lan/it-tools`) work too; include the subpath in `ITTOOLS_URL`.
 
 ## Quick start (Docker Compose)
 
@@ -247,11 +247,13 @@ Invalid input returns HTTP 400 with `{"ok": false, "error": "...", "issues": {..
 
 IT-Tools has no catalog endpoint, so the server reads what the browser would load:
 
-1. It fetches the instance's `index.html` to find the content-hashed `tools.store-*.js` and `i18n.plugin-*.js` bundles.
-2. It reads each tool's path, keywords and category from `tools.store`, and the English titles and descriptions from the i18n bundle.
+1. It fetches the instance's `index.html` to find the app's content-hashed JavaScript bundles.
+2. It reads each tool's path, keywords and category, plus the English title and description, from those bundles. The two builds lay them out differently:
+   - **sharevb fork** (`split`): tools are in a `tools.store-*.js` chunk with their category inline, and the messages are in `i18n.plugin-*.js`.
+   - **Original** (`single`): everything is in the main `index-*.js`. Categories come from a separate list, and the English messages are picked out from among all the bundled languages.
 3. It caches the result for `CATALOG_TTL` seconds. If a refresh fails, it keeps serving the last good copy.
 
-The server loads the catalog at startup and logs the count. A big upstream change to how IT-Tools builds its bundles could break parsing. The catalog tools would then return a clear error, and the server-side tools would keep working.
+The server loads the catalog at startup and logs the count. `/healthz` reports the count and which layout it found (`format`). The parsing is in `src/bundle-parser.ts`, and `test/catalog.test.ts` covers both layouts with small samples. A big upstream change to how IT-Tools builds its bundles could break parsing. The catalog tools would then return a clear error, and the server-side tools would keep working.
 
 ## Security notes
 
@@ -265,7 +267,8 @@ The server loads the catalog at startup and logs the count. A big upstream chang
 
 - **`ITTOOLS_URL is not set`**: create `.env` from `.env.example`, or pass the variable.
 - **The catalog count is 0, or catalog tools return "Could not read the IT-Tools catalog"**: the server can't reach `ITTOOLS_URL`. Inside Docker, names known only to your router or Pi-hole may not resolve. Use the IP, or uncomment `extra_hosts` in `docker-compose.yml`. Test it with `docker exec it-tools-mcp wget -qO- http://<your IT-Tools address>/ | head`.
-- **`Could not find the tools.store chunk`**: the instance isn't the sharevb fork (see [Compatibility](#compatibility)).
+- **`No IT-Tools app script found`**: `ITTOOLS_URL` doesn't point at IT-Tools. Check that it opens IT-Tools in a browser, including any subpath.
+- **`Found the IT-Tools app ... but no tools in its bundles`**: this IT-Tools build lays its bundles out in a way the parser doesn't know yet. Please open an issue with your IT-Tools version. The server-side tools keep working meanwhile.
 - **401 from `/api` or `/mcp`**: the `Authorization: Bearer` header is missing or doesn't match `API_TOKEN`.
 
 ## Development
@@ -278,7 +281,7 @@ npm run typecheck
 npm run build
 ```
 
-`ITTOOLS_URL=http://… npm test` also runs a live test against your instance. It checks that the catalog parses and that every server-side tool links to a page that exists.
+`ITTOOLS_URL=http://… npm test` also runs a live test against your instance. It checks that the catalog parses and, on the sharevb fork, that every server-side tool links to a page that exists.
 
 ### Adding a tool
 
@@ -303,15 +306,16 @@ Call `fail('message')` for bad input: REST answers 400 and MCP returns `isError`
 
 ```
 src/
-  index.ts        HTTP server entry (REST + MCP)
-  stdio.ts        stdio MCP entry for desktop clients
-  app.ts          Express routes, auth, OpenAPI
-  mcp.ts          MCP server: native tools + catalog tools
-  catalog.ts      reads and searches the IT-Tools catalog
-  config.ts       environment settings
-  tools/          tool definitions, grouped by topic
-scripts/          Proxmox deploy helpers
-test/             vitest tests
+  index.ts          HTTP server entry (REST + MCP)
+  stdio.ts          stdio MCP entry for desktop clients
+  app.ts            Express routes, auth, OpenAPI
+  mcp.ts            MCP server: native tools + catalog tools
+  catalog.ts        loads, caches and searches the IT-Tools catalog
+  bundle-parser.ts  pulls the tool list out of IT-Tools' JavaScript bundles
+  config.ts         environment settings
+  tools/            tool definitions, grouped by topic
+scripts/            Proxmox deploy helpers
+test/               vitest tests
 ```
 
 ## License
