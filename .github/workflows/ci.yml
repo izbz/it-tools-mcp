@@ -32,6 +32,6 @@ jobs:
       - run: docker build -t it-tools-mcp:ci .
       - name: Container starts and answers /healthz
         run: |
-          docker run -d --name t -p 8080:8080 -e ITTOOLS_URL=http://127.0.0.1:9 it-tools-mcp:ci
+          docker run -d --name it-tools-mcp-ci -p 8080:8080 -e ITTOOLS_URL=http://127.0.0.1:9 it-tools-mcp:ci
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && exit 0; sleep 1; done
-          docker logs t; exit 1
+          docker logs it-tools-mcp-ci; exit 1
