@@ -21,6 +21,7 @@ IT-Tools is a static web app. Every tool runs in the browser and there is no bac
 - [Deploy on Proxmox (LXC + Docker)](#deploy-on-proxmox-lxc--docker)
 - [Connect an MCP client](#connect-an-mcp-client)
 - [Tools](#tools)
+- [Examples](#examples)
 - [REST API](#rest-api)
 - [Configuration](#configuration)
 - [How the catalog works](#how-the-catalog-works)
@@ -190,6 +191,97 @@ Each result includes an `itToolsUrl` that links to the same tool on your instanc
 | Data | `json_format`, `json_yaml_convert`, `json_to_csv`, `text_stats`, `regex_test`, `chmod_calc`, `color_convert` (hex, RGB, HSL, CMYK), `roman_numeral` |
 
 `GET /api/tools` returns every tool with its full JSON Schema.
+
+## Examples
+
+These are real results from a live instance, trimmed. Over MCP you ask in plain words and the assistant picks the tool. Over REST, send the same input as the JSON body of `POST /api/tools/{name}`.
+
+### Network
+
+| Task | Tool and input | Result |
+|---|---|---|
+| Plan a VLAN subnet | `ipv4_subnet` `{"cidr":"10.20.30.0/26","contains":["10.20.30.45","10.20.30.70"]}` | Mask `255.255.255.192`, wildcard `0.0.0.63`, hosts `.1` to `.62`, broadcast `.63`. `.45` is inside; `.70` is not (it's in the next /26). |
+| Reformat a MAC from a switch table | `mac_address_format` `{"mac":"f09f.c21a.2b3c"}` | `f0:9f:c2:1a:2b:3c`, `F0-9F-C2-1A-2B-3C`, `f09fc21a2b3c`, OUI `F0:9F:C2`. Unicast and globally administered, so it's a hardware address rather than a randomized one. |
+| Show an IP in every form | `ipv4_convert` `{"address":"192.168.1.10"}` | `3232235786`, `0xc0a8010a`, `11000000.10101000.00000001.00001010`, `::ffff:c0a8:010a` |
+| MACs for new VMs | `generate_mac_address` `{"count":3}` | `16:2d:ef:c1:ce:43`, `96:14:7a:dd:3b:fc`, `3e:5b:ae:4a:43:45`. Locally administered, so they can't clash with real hardware. |
+| Look up a status code | `http_status` `{"query":"429"}` | `429 Too Many Requests` (client error) |
+
+### Logs and troubleshooting
+
+**Pull fields out of firewall logs** with `regex_test` and named groups:
+
+```
+srcip=(?<src>\d{1,3}(?:\.\d{1,3}){3}).*?dstip=(?<dst>\d{1,3}(?:\.\d{1,3}){3}).*?action="(?<action>\w+)"
+```
+
+Run against two FortiGate traffic log lines, it returns each match with its groups and position:
+
+| src | dst | action |
+|---|---|---|
+| 10.20.30.45 | 8.8.8.8 | deny |
+| 10.20.30.51 | 1.1.1.1 | accept |
+
+| Task | Tool and input | Result |
+|---|---|---|
+| Inspect a bearer token | `jwt_decode` `{"token":"eyJhbGciOi..."}` | Header `{"alg":"HS256","typ":"JWT"}`, the payload claims, and `iat` as `2018-01-18T01:30:22Z`. `signatureVerified` is always `false`. |
+| Identify a device from a sign-in log | `user_agent_parse` `{"userAgent":"Mozilla/5.0 (iPad; CPU OS 17_5 like Mac OS X) ..."}` | Apple iPad (tablet), iOS 17.5, Mobile Safari 17.5, WebKit 605.1.15 |
+| Read a log timestamp | `date_convert` `{"value":"1764400442","timeZone":"America/Chicago"}` | `2025-11-29T07:14:02Z`, Saturday, 01:14:02 Central |
+| Decode a SharePoint link | `url_parse` `{"url":"https://contoso.sharepoint.com/sites/Ops/...?id=%2Fsites%2FOps%2FShared%20Documents%2FClients"}` | Host, path, fragment, and decoded parameters: `id` is `/sites/Ops/Shared Documents/Clients` |
+
+### Security
+
+**Guest Wi-Fi QR code.** `generate_qr_code` with `{"text":"WIFI:T:WPA;S:Guest-WiFi;P:WelcomeGuest2026;;"}` returns a PNG and the SVG source. A phone camera that scans it joins the network. MCP clients receive the PNG as an image.
+
+<img src="docs/images/qr-guest-wifi.png" alt="QR code that joins the Guest-WiFi network" width="160">
+
+**MFA setup.** `totp` with `{"issuer":"Homelab","account":"demo-user"}` creates a new base32 secret and its `otpauth://totp/Homelab:demo-user?secret=...` URI, ready to turn into a QR code. It also returns the previous, current and next codes and the seconds left in the window. Pass `secret` and `code` to check a code a user typed, which helps spot a phone with a drifting clock.
+
+| Task | Tool and input | Result |
+|---|---|---|
+| Passwords without look-alike characters | `generate_token` `{"length":20,"symbols":true,"excludeAmbiguous":true,"count":3}` | e.g. `Q%TAHjsx#B.PaMB4RJH4`, 127.5 bits of entropy each |
+| Check a webhook signature | `hmac` `{"text":"<raw request body>","key":"<shared secret>","algorithm":"sha256"}` | Hex digest to compare with the signature header |
+| Hash a password for an app config | `bcrypt` `{"action":"hash","text":"correct-horse-battery-staple"}` | `$2b$10$k7Ok4Bzq...`; `"action":"compare"` checks a password against a stored hash |
+
+### Data and admin
+
+**A device list to CSV** with `json_to_csv`. Columns are the union of all keys, so missing values come out blank:
+
+```json
+[{"name":"FGT-60F","ip":"10.20.30.1","role":"firewall"},
+ {"name":"USW-24-PoE","ip":"10.20.30.2","role":"switch"},
+ {"name":"U6-Pro","ip":"10.20.30.10","role":"ap","vlan":30}]
+```
+
+```csv
+name,ip,role,vlan
+FGT-60F,10.20.30.1,firewall,
+USW-24-PoE,10.20.30.2,switch,
+U6-Pro,10.20.30.10,ap,30
+```
+
+**JSON to a Compose file** with `json_yaml_convert` and `{"from":"json"}`:
+
+```yaml
+services:
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    ports:
+      - 3001:3001
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped
+```
+
+| Task | Tool and input | Result |
+|---|---|---|
+| Check a backup schedule | `cron_describe` `{"expression":"30 4 * * *","timeZone":"America/Chicago","count":3}` | "At 04:30, every day", plus the next three run times |
+| Work out permissions | `chmod_calc` `{"mode":"750"}` | `rwxr-x---` and `chmod 750 <file>`: owner full, group read and execute, others nothing |
+| IDs that sort by creation time | `generate_uuid` `{"version":"v7","count":2}` | `01a2262f-ff4f-7d8f-acd6-024c073dd9ab`, ... The first 48 bits are the creation time in milliseconds. |
+| Brand colors for a client site | `color_convert` `{"color":"#0078D4"}` | `rgb(0, 120, 212)`, `hsl(206, 100%, 42%)`, `cmyk(100%, 43%, 0%, 17%)` |
+
+### Tools that run in the browser
+
+Most of the catalog has no server-side version: about 450 of the 483 tools on the sharevb fork. The catalog tools find them and return a link. `search_it_tools` with `{"query":"dmarc"}` returns the DMARC DNS Generator (`/dmarc-dns-generator`) and the DMARC Report Analyzer (`/dmarc-report-analyzer`), each with its full URL on your instance.
 
 ## REST API
 
