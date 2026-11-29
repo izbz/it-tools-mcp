@@ -1,0 +1,15 @@
+services:
+  it-tools-mcp:
+    build: .
+    image: it-tools-mcp:latest
+    container_name: it-tools-mcp
+    restart: unless-stopped
+    # Settings (ITTOOLS_URL, API_TOKEN, CATALOG_TTL) come from .env: cp .env.example .env
+    env_file: .env
+    ports:
+      # Change the left side to publish on another host port.
+      - "8080:8080"
+    # If the container can't resolve your IT-Tools hostname (e.g. a name only
+    # your router or Pi-hole knows), map it here, or use the IP in ITTOOLS_URL:
+    # extra_hosts:
+    #   - "it-tools.example.lan:192.168.1.50"

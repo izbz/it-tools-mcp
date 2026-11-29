@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Server refuses to start without ITTOOLS_URL
+        run: |
+          if node dist/index.js; then echo "expected a non-zero exit"; exit 1; fi
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t it-tools-mcp:ci .
+      - name: Container starts and answers /healthz
+        run: |
+          docker run -d --name t -p 8080:8080 -e ITTOOLS_URL=http://127.0.0.1:9 it-tools-mcp:ci
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/healthz && exit 0; sleep 1; done
+          docker logs t; exit 1
